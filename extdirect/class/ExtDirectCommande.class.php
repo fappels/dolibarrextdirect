@@ -469,11 +469,7 @@ class ExtDirectCommande extends Commande
 						}
 						break;
 					case 0:
-						if (ExtDirect::checkDolVersion(0, '10.0', '')) {
-							$result = $this->setDraft($this->_user);
-						} else {
-							$result = $this->set_draft($this->_user);
-						}
+						$result = $this->setDraft($this->_user);
 						break;
 					case 1:
 						if ($params->warehouse_id > 0) {
@@ -498,6 +494,21 @@ class ExtDirectCommande extends Commande
 						}
 						break;
 					case 3:
+						// double check total shipped qty equals total asked qty, else skip cloture
+						$this->loadExpeditions();
+						$totalAsked = 0;
+						$totalShipped = 0;
+						foreach ($this->lines as $line) {
+							if ($line->product_type == 0) {
+								$totalAsked += $line->qty;
+								$totalShipped += isset($this->expeditions[$line->id]) ? $this->expeditions[$line->id] : 0;
+							}
+						}
+						if (price2num($totalShipped, 'MS') != price2num($totalAsked, 'MS')) {
+							dol_syslog(get_class($this)."::updateOrder cloture skipped for order ".$this->ref.": total shipped qty ".$totalShipped." differs from total asked qty ".$totalAsked, LOG_ERR);
+							$result = 0;
+							break;
+						}
 						$result = $this->cloture($this->_user);
 						break;
 					default:
@@ -731,7 +742,7 @@ class ExtDirectCommande extends Commande
 		$result = new stdClass;
 		$data = array();
 		$hookmanager->initHooks(array('extdirectcommandereadorderlist'));
-		$parameters = array('filter' => $params->filter);
+		$parameters = array();
 		$action = 'readOrderList';
 
 		$statusFilterCount = 0;
@@ -760,6 +771,7 @@ class ExtDirectCommande extends Commande
 		}
 
 		if (isset($params->filter)) {
+			$parameters['filter'] = $params->filter;
 			foreach ($params->filter as $key => $filter) {
 				if ($filter->property == 'orderstatus_id') $orderstatus_id[$statusFilterCount++]=$filter->value; // add id config in client filter for ExtJs
 				elseif ($filter->property == 'ref') $ref=$filter->value;
@@ -1116,7 +1128,7 @@ class ExtDirectCommande extends Commande
 		$sql = 'SELECT csm.rowid, csm.code , csm.libelle as label';
 		$sql .= ' FROM '.MAIN_DB_PREFIX.'c_shipment_mode as csm';
 		$sql .= ' WHERE csm.active > 0';
-		if (ExtDirect::checkDolVersion(0, '10.0')) $sql .= ' AND csm.entity IN ('.getEntity('c_shipment_mode').')';
+		$sql .= ' AND csm.entity IN ('.getEntity('c_shipment_mode').')';
 		$sql .= ' ORDER BY csm.rowid';
 
 		$resql=$this->db->query($sql);
@@ -1363,8 +1375,27 @@ class ExtDirectCommande extends Commande
 						$isService = true;
 					}
 
-					if ($isService || $isFreeLine || isset($warehouse_id) || $myprod->stock_reel == 0) {
-						if ($isService || $isFreeLine || $warehouse_id == -1) {
+					// check if the split by warehouse will give at least one row, if not the line is returned with total stock
+					$hasStockWarehouse = false;
+					$defaultWarehouseAllowed = array();
+					if (!$isService && !$isFreeLine && !isset($warehouse_id) && $myprod->stock_reel != 0 && is_array($myprod->stock_warehouse)) {
+						// determine allowed warehouses, fall back to all others when default warehouse has no stock
+						$onlyDefaultWarehouse = !empty($conf->global->MOBILIDCONNECT_ONLY_PICKING_FROM_DEFAULT_WAREHOUSE) && !empty($myprod->fk_default_warehouse);
+						if ($onlyDefaultWarehouse && isset($myprod->stock_warehouse[$myprod->fk_default_warehouse]) && $myprod->stock_warehouse[$myprod->fk_default_warehouse]->real > 0) {
+							$defaultWarehouseAllowed[] = $myprod->fk_default_warehouse;
+						} else {
+							$defaultWarehouseAllowed = array_keys($myprod->stock_warehouse);
+						}
+						foreach ($myprod->stock_warehouse as $warehouse => $stockWarehouse) {
+							if (in_array($warehouse, $defaultWarehouseAllowed) && (empty($conf->global->STOCK_MUST_BE_ENOUGH_FOR_SHIPMENT) || ($stockWarehouse->real > 0))) {
+								$hasStockWarehouse = true;
+								break;
+							}
+						}
+					}
+
+					if ($isService || $isFreeLine || isset($warehouse_id) || $myprod->stock_reel == 0 || !$hasStockWarehouse) {
+						if ($isService || $isFreeLine || (isset($warehouse_id) && $warehouse_id == -1)) {
 							// get orderline with complete stock
 							$row = new stdClass;
 							$row->id = $line->id;
@@ -1537,6 +1568,7 @@ class ExtDirectCommande extends Commande
 							}
 						}
 					} else {
+						// build rows for allowed warehouses ($defaultWarehouseAllowed is determined above)
 						foreach ($myprod->stock_warehouse as $warehouse=>$stock_warehouse) {
 							if (empty($conf->global->STOCK_MUST_BE_ENOUGH_FOR_SHIPMENT) || ($stock_warehouse->real > 0)) {
 								$row = new stdClass;
@@ -1786,31 +1818,17 @@ class ExtDirectCommande extends Commande
 			$this->prepareOrderLineFields($params, $orderLine);
 			if (($result = $this->fetch($orderLine->fk_commande)) < 0) return ExtDirect::getDolError($result, $this->errors, $this->error);
 			$this->fetch_thirdparty();
-			if (ExtDirect::checkDolVersion(0, '10.0')) {
-				if (empty($orderLine->fk_product)) {
-					$tva_tx = $orderLine->tva_tx;
-					$tva_npr = 0;
-				} else {
-					dol_include_once('/extdirect/class/ExtDirectProduct.class.php');
-					$myprod = new ExtDirectProduct($this->_user->login);
-					$result = $myprod->fetch($orderLine->fk_product);
-					if ($result < 0) return ExtDirect::getDolError($result, $myprod->errors, $myprod->error);
-					$priceArray = $myprod->getSellPrice($mysoc, $this->thirdparty);
-					$tva_tx = $priceArray['tva_tx'];
-					$tva_npr = $priceArray['tva_npr'];
-				}
+			if (empty($orderLine->fk_product)) {
+				$tva_tx = $orderLine->tva_tx;
+				$tva_npr = 0;
 			} else {
-				if ((! empty($conf->global->PRODUIT_MULTIPRICES) && ! empty($this->thirdparty->price_level)) || ! empty($conf->global->PRODUIT_CUSTOMER_PRICES)) {
-					if (!empty($this->thirdparty->tva_assuj)) {
-						$tva_tx = $orderLine->tva_tx;
-					} else {
-						$tva_tx = 0;
-					}
-					$tva_npr = 0;
-				} else {
-					$tva_tx = get_default_tva($mysoc, $this->thirdparty, $orderLine->fk_product);
-					$tva_npr = get_default_npr($mysoc, $this->thirdparty, $orderLine->fk_product);
-				}
+				dol_include_once('/extdirect/class/ExtDirectProduct.class.php');
+				$myprod = new ExtDirectProduct($this->_user->login);
+				$result = $myprod->fetch($orderLine->fk_product);
+				if ($result < 0) return ExtDirect::getDolError($result, $myprod->errors, $myprod->error);
+				$priceArray = $myprod->getSellPrice($mysoc, $this->thirdparty);
+				$tva_tx = $priceArray['tva_tx'];
+				$tva_npr = $priceArray['tva_npr'];
 			}
 
 			// Local Taxes
@@ -1901,31 +1919,17 @@ class ExtDirectCommande extends Commande
 						if ($orderLine->id == $params->origin_line_id) {
 							// update fields
 							$this->prepareOrderLineFields($params, $orderLine);
-							if (ExtDirect::checkDolVersion(0, '10.0')) {
-								if (empty($orderLine->fk_product)) {
-									$tva_tx = $orderLine->tva_tx;
-									$tva_npr = 0;
-								} else {
-									dol_include_once('/extdirect/class/ExtDirectProduct.class.php');
-									$myprod = new ExtDirectProduct($this->_user->login);
-									$result = $myprod->fetch($orderLine->fk_product);
-									if ($result < 0) return ExtDirect::getDolError($result, $myprod->errors, $myprod->error);
-									$priceArray = $myprod->getSellPrice($mysoc, $this->thirdparty);
-									$tva_tx = $priceArray['tva_tx'];
-									$tva_npr = $priceArray['tva_npr'];
-								}
+							if (empty($orderLine->fk_product)) {
+								$tva_tx = $orderLine->tva_tx;
+								$tva_npr = 0;
 							} else {
-								if ((! empty($conf->global->PRODUIT_MULTIPRICES) && ! empty($this->thirdparty->price_level)) || ! empty($conf->global->PRODUIT_CUSTOMER_PRICES)) {
-									if (!empty($this->thirdparty->tva_assuj)) {
-										$tva_tx = $orderLine->tva_tx;
-									} else {
-										$tva_tx = 0;
-									}
-									$tva_npr = 0;
-								} else {
-									$tva_tx = get_default_tva($mysoc, $this->thirdparty, $orderLine->fk_product);
-									$tva_npr = get_default_npr($mysoc, $this->thirdparty, $orderLine->fk_product);
-								}
+								dol_include_once('/extdirect/class/ExtDirectProduct.class.php');
+								$myprod = new ExtDirectProduct($this->_user->login);
+								$result = $myprod->fetch($orderLine->fk_product);
+								if ($result < 0) return ExtDirect::getDolError($result, $myprod->errors, $myprod->error);
+								$priceArray = $myprod->getSellPrice($mysoc, $this->thirdparty);
+								$tva_tx = $priceArray['tva_tx'];
+								$tva_npr = $priceArray['tva_npr'];
 							}
 
 							// Local Taxes

@@ -131,11 +131,7 @@ class ExtDirectContact extends Contact
 					$row->fax               = $this->fax;
 					$row->phone_perso       = $this->phone_perso;
 					$row->phone_mobile      = $this->phone_mobile;
-					if (ExtDirect::checkDolVersion(0, '9.0', '')) {
-						if(isset($this->socialnetworks['skype'])) $row->skype = $this->socialnetworks['skype'];
-					} else {
-						$row->skype         = $this->skype;
-					}
+					if(isset($this->socialnetworks['skype'])) $row->skype = $this->socialnetworks['skype'];
 					$row->email             = $this->email;
 					$row->priv              = (int) $this->priv;
 					$row->birthday          = $this->birthday;
@@ -309,7 +305,7 @@ class ExtDirectContact extends Contact
 		$result = new stdClass;
 		$data = array();
 		$hookmanager->initHooks(array('extdirectcontactreadcontactlist'));
-		$parameters = array('filter' => $params->filter);
+		$parameters = array();
 		$action = 'readContactList';
 		$filterSize = 0;
 		$includeTotal = true;
@@ -319,6 +315,7 @@ class ExtDirectContact extends Contact
 			$start = $params->start;
 		}
 		if (isset($params->filter)) {
+			$parameters['filter'] = $params->filter;
 			$filterSize = count($params->filter);
 		}
 		if (isset($params->include_total)) {

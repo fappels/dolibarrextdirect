@@ -47,6 +47,7 @@ class ExtDirectProduct extends ProductFournisseur
 	/** @var array<string> used constants */
 	private $_productConstants = array(
 		'PRODUCT_USE_SUPPLIER_PACKAGING',
+		'MAIN_USE_ADVANCED_PERMS',
 		'STOCK_ALLOW_NEGATIVE_TRANSFER', // V21-
 		'STOCK_DISALLOW_NEGATIVE_TRANSFER' // V22+
 	);
@@ -136,8 +137,26 @@ class ExtDirectProduct extends ProductFournisseur
 		if (!isset($this->_user->rights->produit->lire)) return PERMISSIONERROR;
 
 		$results = ExtDirect::readConstants($this->db, $params, $this->_user, $this->_productConstants);
+		array_push($results, $this->getUserRightsConstant());
 
 		return $results;
+	}
+
+	/**
+	 * Get the product and service rights of the user as a constant, so the client can hide fields accordingly
+	 *
+	 * @return stdClass constant USER_RIGHTS with value a json string of the rights
+	 */
+	protected function getUserRightsConstant()
+	{
+		$rights = new stdClass;
+		$rights->produit = isset($this->_user->rights->produit) ? $this->_user->rights->produit : new stdClass;
+		$rights->service = isset($this->_user->rights->service) ? $this->_user->rights->service : new stdClass;
+		$row = new stdClass;
+		$row->constant = 'USER_RIGHTS';
+		$row->value = json_encode($rights);
+
+		return $row;
 	}
 
 	/**
@@ -253,7 +272,7 @@ class ExtDirectProduct extends ProductFournisseur
 					}
 					$row->price_base_type=$this->multiprices_base_type[$multiprices_index];
 					$row->multiprices_index=$multiprices_index;
-				} elseif (ExtDirect::checkDolVersion(0, '10.0') && !empty($socid)) {
+				} elseif (!empty($socid)) {
 					$priceArray = $this->getSellPrice($mysoc, $customer);
 					$row->price=$priceArray['pu_ht'];
 					$row->price_ttc=$priceArray['pu_ttc'];
@@ -1419,7 +1438,7 @@ class ExtDirectProduct extends ProductFournisseur
 		$result = new stdClass;
 		$data = array();
 		$hookmanager->initHooks(array('extdirectproductreadproductlist'));
-		$parameters = array('filter' => $param->filter);
+		$parameters = array();
 		$action = 'readProductList';
 
 		$filterSize = 0;
@@ -1440,6 +1459,7 @@ class ExtDirectProduct extends ProductFournisseur
 			$start = $param->start;
 		}
 		if (isset($param->filter)) {
+			$parameters['filter'] = $param->filter;
 			$filterSize = count($param->filter);
 			foreach ($param->filter as $key => $filter) {
 				if ($filter->property == 'multiprices_index' && ! empty($conf->global->PRODUIT_MULTIPRICES)) $multiPriceLevel=$filter->value;
@@ -1469,11 +1489,7 @@ class ExtDirectProduct extends ProductFournisseur
 		$sqlFields = 'SELECT p.rowid as id, p.ref, p.label, p.barcode, p.entity, p.seuil_stock_alerte, p.stock as total_stock, p.price, p.price_ttc';
 		if ($warehouseFilter) {
 			$sqlFields .= ', ps.fk_entrepot, ps.reel as stock';
-			if (ExtDirect::checkDolVersion(0, '7.0', '')) {
-				$sqlFields .= ", COALESCE(e.ref,'|0| Stock') as warehouse";
-			} else {
-				$sqlFields .= ", COALESCE(e.label,'|0| Stock') as warehouse";
-			}
+			$sqlFields .= ", COALESCE(e.ref,'|0| Stock') as warehouse";
 		} else {
 			$sqlFields .= ", '". $langs->trans(ExtDirectFormProduct::ALLWAREHOUSE_LABEL). "' as warehouse";
 		}
@@ -1582,10 +1598,8 @@ class ExtDirectProduct extends ProductFournisseur
 						if ($warehouseFilter) {
 							if (ExtDirect::checkDolVersion(0, '16.0', '')) {
 								$sqlWhere .= "(e.ref = '".$value. "' OR e.barcode = '".$value."') OR ";
-							} elseif (ExtDirect::checkDolVersion(0, '7.0', '')) {
-								$sqlWhere .= "e.ref = '".$value. "' OR ";
 							} else {
-								$sqlWhere .= "e.label = '".$value. "' OR ";
+								$sqlWhere .= "e.ref = '".$value. "' OR ";
 							}
 						}
 						$sqlWhere .= natural_search($fields, $filter->value, 0, 1);
