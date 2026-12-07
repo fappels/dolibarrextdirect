@@ -140,6 +140,10 @@ function doRpc($cdata)
 			throw new Exception('Call to undefined action: ' . $cdata->action);
 		}
 
+		ini_set('display_errors', 0); // no errors into the response
+		ini_set('log_errors', 1); // log errors into PHP error log
+		error_reporting(E_ALL & ~E_NOTICE & ~E_DEPRECATED & ~E_USER_DEPRECATED); // skip deprecation noise in logs, comment for dubugging
+
 		$action = $cdata->action;
 		$a = $API[$action];
 
@@ -162,7 +166,6 @@ function doRpc($cdata)
 		$actionAvailable = true;
 		if (ExtDirect::checkDolVersion(0, '', '10.0') && $action == 'ExtDirectMo') $actionAvailable = false; // skip non existing classes
 		if ($actionAvailable) {
-			error_reporting(0); // comment for debugging or change 0 to E_ALL
 			dol_include_once("/extdirect/class/$action.class.php");
 			$o = new $action(isset($_SESSION['dol_login']) ? $_SESSION['dol_login'] : null);
 			if (isset($mdef['len'])) {
