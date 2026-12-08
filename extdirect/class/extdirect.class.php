@@ -763,7 +763,8 @@ class ExtDirect
 			$paramSet = isset($paramValue);
 		} else {
 			$equal = ($paramValue == $propertyValue);
-			$paramSet = !empty($paramValue);
+			// an explicitly empty param must also clear a property that is set
+			$paramSet = !empty($paramValue) || ($propertySet && isset($paramValue));
 		}
 		if (!$paramSet && !$propertySet && isset($default)) {
 			$propertyIndex ? $object->{$propertyName}[$propertyIndex] = $default : $object->$propertyName = $default;
