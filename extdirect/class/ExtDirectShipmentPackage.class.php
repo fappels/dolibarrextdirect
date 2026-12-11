@@ -234,7 +234,7 @@ class ExtDirectShipmentPackage extends ShipmentPackage
 		$shipmentPackage = new ShipmentPackage($this->db);
 
 		foreach ($paramArray as &$param) {
-			if ($this->id != $param->object_id && ($result = $shipmentPackage->fetch($param->object_id)) < 0) return ExtDirect::getDolError($result, $shipmentPackage->errors, $shipmentPackage->error);
+			if ($shipmentPackage->id != $param->object_id && ($result = $shipmentPackage->fetch($param->object_id)) < 0) return ExtDirect::getDolError($result, $shipmentPackage->errors, $shipmentPackage->error);
 		}
 		if (($result = $shipmentPackage->deleteExtraFields()) < 0) return ExtDirect::getDolError($result, $shipmentPackage->errors, $shipmentPackage->error);
 		if (is_array($params)) {
@@ -259,7 +259,7 @@ class ExtDirectShipmentPackage extends ShipmentPackage
 
 		foreach ($paramArray as &$params) {
 			// prepare fields
-			$this->prepareFields($params);
+			$this->prepareFields($params, $shipmentPackage);
 
 			if (($result = $shipmentPackage->create($this->_user)) < 0) return ExtDirect::getDolError($result, $shipmentPackage->errors, $shipmentPackage->error);
 			$params->id = $shipmentPackage->id;
@@ -337,8 +337,10 @@ class ExtDirectShipmentPackage extends ShipmentPackage
 				$result = $shipmentPackage->fetch($id);
 				if ($result < 0) return ExtDirect::getDolError($result, $shipmentPackage->errors, $shipmentPackage->error);
 				if ($result > 0) {
-					$this->prepareFields($params);
-					// update
+					$this->prepareFields($params, $shipmentPackage);
+					// update fields, TODO check if does not cause regression befor activate
+					// if (($result = $shipmentPackage->update($this->_user)) < 0) return ExtDirect::getDolError($result, $shipmentPackage->errors, $shipmentPackage->error);
+					// handle status transitions
 					switch ($params->status_id) {
 						case -1:
 							break;
@@ -749,20 +751,21 @@ class ExtDirectShipmentPackage extends ShipmentPackage
 	/**
 	 * private method to copy package fields into dolibarr object
 	 *
-	 * @param stdclass $params object with fields
-	 * @return null
+	 * @param stdclass			$params	object with fields
+	 * @param ShipmentPackage	$object	shipmentpackage object to fill
+	 * @return void
 	 */
-	private function prepareFields($params)
+	private function prepareFields($params, ShipmentPackage $object)
 	{
-		foreach ($this->fields as $field => $info) {
+		foreach ($object->fields as $field => $info) {
 			if ($field == 'fk_soc') {
-				isset($params->customer_id) ? $this->{$field} = $params->customer_id : (isset($this->{$field}) ? null : $this->{$field} = null);
+				isset($params->customer_id) ? $object->{$field} = $params->customer_id : null;
 			} elseif ($field == 'fk_supplier') {
-				isset($params->supplier_id) ? $this->{$field} = $params->supplier_id : (isset($this->{$field}) ? null : $this->{$field} = null);
+				isset($params->supplier_id) ? $object->{$field} = $params->supplier_id : null;
 			} elseif ($field == 'fk_user_creat') {
-				isset($params->user_id) ? $this->{$field} = $params->user_id : (isset($this->{$field}) ? null : $this->{$field} = null);
+				isset($params->user_id) ? $object->{$field} = $params->user_id : null;
 			} else {
-				isset($params->{$field}) ? $this->{$field} = $params->{$field} : (isset($this->{$field}) ? null : $this->{$field} = null);
+				isset($params->{$field}) ? $object->{$field} = $params->{$field} : null;
 			}
 		}
 	}
