@@ -91,6 +91,8 @@ class ExtDirectActivities extends ExtDirectActivity
 			// check if already acknowledged, return -1 if so
 			if (($resql = $this->create($this->_user, 0)) < 0) return $resql;
 			$param->id= (int) $this->id;
+			// a connect happens once per session, so use it to purge old activities
+			if ($this->activity_name == 'Connect') $this->deleteOldActivities();
 		}
 
 		if (is_array($params)) {
@@ -184,6 +186,24 @@ class ExtDirectActivities extends ExtDirectActivity
 		$results = ExtDirect::readConstants($this->db, $params, $this->_user, $this->_mainConstants);
 
 		return $results;
+	}
+
+	/**
+	 * Delete activities older than the purge period in days (constant DIRECTCONNECT_ACTIVITY_PURGE_DAYS, default 100, 0=never)
+	 *
+	 * @return int <0 if KO, 0 if purge disabled, >0 if OK
+	 */
+	private function deleteOldActivities()
+	{
+		$purgeDays = getDolGlobalInt('DIRECTCONNECT_ACTIVITY_PURGE_DAYS', 100);
+		if ($purgeDays <= 0) return 0;
+		$sql = "DELETE FROM " . MAIN_DB_PREFIX . "extdirect_activity";
+		$sql .= " WHERE tms < '" . $this->db->idate(dol_now() - ($purgeDays * 86400)) . "'";
+		if (!$this->db->query($sql)) {
+			dol_syslog(__METHOD__ . ' ' . $this->db->lasterror(), LOG_ERR);
+			return -1;
+		}
+		return 1;
 	}
 
 	/**

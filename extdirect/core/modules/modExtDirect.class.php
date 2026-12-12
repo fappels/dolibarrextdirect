@@ -192,6 +192,15 @@ class modExtDirect extends DolibarrModules
 
 		$sql = array();
 
+		// one time cleanup of the transient activity history before we enable auto activity purge
+		if (!isset($conf->global->DIRECTCONNECT_ACTIVITY_PURGE_DAYS)) {
+			$resql = $this->db->query("TRUNCATE TABLE " . MAIN_DB_PREFIX . "extdirect_activity");
+			// table does not exist on first install, nothing to clean then
+			if ($resql || !$this->db->query("SELECT 1 FROM " . MAIN_DB_PREFIX . "extdirect_activity LIMIT 1")) {
+				dolibarr_set_const($this->db, 'DIRECTCONNECT_ACTIVITY_PURGE_DAYS', '100', 'chaine', 1, 'Days to keep app activities, older activities are deleted on connect (0=never delete)', 0);
+			}
+		}
+
 		$result=$this->_load_tables('/extdirect/sql/');
 		if ($result < 0) return -1; // Do not activate module if not allowed errors found on module SQL queries (the _load_table run sql with run_sql with error allowed parameter to 'default')
 		// set default constant on first enable

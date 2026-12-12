@@ -20,3 +20,4 @@
 
 ALTER TABLE llx_extdirect_activity ADD INDEX idx_activity_name (activity_name);
 ALTER TABLE llx_extdirect_activity ADD INDEX idx_activity_id (activity_id);
+ALTER TABLE llx_extdirect_activity ADD INDEX idx_activity_name_id (activity_name, activity_id);
