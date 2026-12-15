@@ -1460,6 +1460,8 @@ class ExtDirectMo extends Mo
 					$data->qty_asked = $toConsumeLine->qty;
 					$data->qty_produced = $object->qty;
 				}
+			} elseif ($field == 'fk_unit') {
+				$data->unit_id = $object->{$field};
 			} elseif ($field == 'origin_type') {
 				$data->origin_line_type = $object->{$field};
 			} elseif ($field == 'tms') {

@@ -1050,6 +1050,7 @@ class ExtDirectExpedition extends Expedition
 					}
 					$row->description = $line->description;
 					$row->product_id = $line->fk_product;
+					$row->unit_id = $line->fk_unit;
 					$row->product_ref = $line->product_ref; // deprecated
 					$row->ref = $line->product_ref;
 					$row->product_label = $line->product_label;
