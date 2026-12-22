@@ -347,8 +347,7 @@ class ExtDirectInventory extends Inventory
 							break;
 						case 1:
 							// We do not use standard inventory validate function because we need to add only lines created in client side
-							$lines = $this->fetchLines($object->id);
-							if (empty($lines)) {
+							if ($this->countLines($object->id) == 0) {
 								$result = $object->validate($this->_user);
 							} else {
 								$result = $object->setStatut($object::STATUS_VALIDATED, null, '', 'INVENTORY_VALIDATED');
@@ -635,7 +634,7 @@ class ExtDirectInventory extends Inventory
 			}
 		}
 
-		$sqlFields = "SELECT inv.rowid, inv.ref, inv.title, inv.status,e.rowid as warehouse_id, e.ref as ref_warehouse, p.rowid as product_id, p.ref as ref_product, ea.activity_status, inv.date_inventory, inv.date_validation";
+		$sqlFields = "SELECT inv.rowid, inv.ref, inv.title, inv.status,e.rowid as warehouse_id, e.ref as warehouse, p.rowid as product_id, p.ref as ref_product, ea.activity_status, inv.date_inventory, inv.date_validation";
 		$reshook = $hookmanager->executeHooks('printFieldListSelect', $parameters, $this, $action); // Note that $action and $object may have been modified by hook
 		if ($reshook < 0) {
 			return ExtDirect::getDolError($reshook, $hookmanager->errors, $hookmanager->error);
@@ -692,31 +691,26 @@ class ExtDirectInventory extends Inventory
 			$sqlWhere .= $hookmanager->resPrint;
 		}
 
-		$sqlOrder = " ORDER BY ";
+		$sortMap = array(
+			'status_id' => 'inv.status',
+			'ref' => 'inv.ref',
+			'ref_product' => 'p.ref',
+			'warehouse' => 'e.ref',
+			'date_inventory' => 'inv.date_inventory',
+			'date_validation' => 'inv.date_validation',
+		);
+		$sqlOrderFields = array();
 		if (isset($params->sort)) {
-			$sorterSize = count($params->sort);
-			foreach ($params->sort as $key => $sort) {
-				if (!empty($sort->property)) {
-					if ($sort->property == 'status_id') {
-						$sortfield = 'inv.status';
-					} elseif ($sort->property == 'ref') {
-						$sortfield = 'inv.ref';
-					} elseif ($sort->property == 'ref_product') {
-						$sortfield = 'p.ref';
-					} elseif ($sort->property == 'ref_warehouse') {
-						$sortfield = 'e.ref';
-					} else {
-						$sortfield = $sort->property;
-					}
-					$sqlOrder .= $sortfield. ' '.$sort->direction;
-					if ($key < ($sorterSize-1)) {
-						$sqlOrder .= ",";
-					}
+			foreach ($params->sort as $sort) {
+				if (!empty($sort->property) && isset($sortMap[$sort->property])) {
+					$sqlOrderFields[] = $sortMap[$sort->property].' '.(dol_strtoupper($sort->direction) == 'DESC' ? 'DESC' : 'ASC');
 				}
 			}
-		} else {
-			$sqlOrder .= "inv.date_creation DESC";
 		}
+		if (empty($sqlOrderFields)) {
+			$sqlOrderFields[] = 'inv.date_creation DESC';
+		}
+		$sqlOrder = ' ORDER BY '.implode(', ', $sqlOrderFields);
 
 		if ($limit) {
 			$sqlLimit = $this->db->plimit($limit, $start);
@@ -748,7 +742,7 @@ class ExtDirectInventory extends Inventory
 				$row = new stdClass;
 				$row->id            = (int) $obj->rowid;
 				$row->warehouse_id  = (int) $obj->warehouse_id;
-				$row->ref_warehouse = $obj->ref_warehouse;
+				$row->warehouse = $obj->warehouse;
 				$row->ref_product   = $obj->ref_product;
 				$row->product_id    = (int) $obj->product_id;
 				$row->ref           = $obj->ref;
@@ -764,7 +758,6 @@ class ExtDirectInventory extends Inventory
 				array_push($data, $row);
 			}
 			$this->db->free($resql);
-			if (!empty($params->sort)) $data = ExtDirect::resultSort($data, $params->sort);
 			if ($includeTotal) {
 				$result->total = $total;
 				$result->data = $data;
@@ -820,7 +813,7 @@ class ExtDirectInventory extends Inventory
 			} elseif ($field == 'fk_warehouse') {
 				$data->warehouse_id = (int) $object->{$field};
 				if ($warehouse->fetch($data->warehouse_id) > 0) {
-					$data->ref_warehouse = $warehouse->ref;
+					$data->warehouse = $warehouse->ref;
 				}
 			} elseif ($field == 'fk_product') {
 				$data->product_id = (int) $object->{$field};
@@ -928,12 +921,11 @@ class ExtDirectInventory extends Inventory
 
 		if ($origin_id > 0) {
 			$object->fetch($origin_id);
-			$sqlFields = 'SELECT id.rowid as id, id.datec, id.tms as date_modification, id.fk_inventory, id.fk_warehouse,';
+			$sqlFields = 'SELECT id.rowid as id, id.datec, id.tms as date_modification, id.fk_inventory, id.fk_warehouse, e.ref as warehouse, ';
 			$sqlFields .= ' id.fk_product, id.batch, id.qty_stock, id.qty_view, id.qty_regulated, id.pmp_real, id.pmp_expected';
 			$sqlFrom = ' FROM '.MAIN_DB_PREFIX.'inventorydet as id';
-			if ($contentfilter) {
-				$sqlFrom .= ' LEFT JOIN '.MAIN_DB_PREFIX.'product as p ON id.fk_product = p.rowid';
-			}
+			$sqlFrom .= ' LEFT JOIN '.MAIN_DB_PREFIX.'entrepot as e ON id.fk_warehouse = e.rowid';
+			$sqlFrom .= ' LEFT JOIN '.MAIN_DB_PREFIX.'product as p ON id.fk_product = p.rowid';
 			$sqlWhere = ' WHERE id.fk_inventory = '.((int) $origin_id);
 			if ($lineId > 0) {
 				$sqlWhere .= ' AND id.rowid = '.((int) $lineId);
@@ -952,15 +944,8 @@ class ExtDirectInventory extends Inventory
 				$sqlWhere .= " AND ".natural_search($fields, $contentfilter, 0, 1);
 			}
 
-			$sqlOrder = ' ORDER BY id.rowid';
+			$sqlOrder = ' ORDER BY e.ref, p.ref, id.batch, id.rowid';
 			if ($limit) {
-				if (isset($params->sort)) {
-					foreach ($params->sort as $sort) {
-						if ($sort->property == 'warehouse_id') {
-							$sqlOrder = ' ORDER BY id.fk_warehouse, id.rowid';
-						}
-					}
-				}
 				$sqlLimit = $this->db->plimit($limit, $start);
 			} else {
 				$sqlLimit = '';
@@ -994,7 +979,6 @@ class ExtDirectInventory extends Inventory
 				array_push($data, $row);
 			}
 			$this->db->free($resql);
-			if (!empty($params->sort)) $data = ExtDirect::resultSort($data, $params->sort);
 			if ($includeTotal) {
 				$result->total = $total;
 				$result->data = $data;
@@ -1155,6 +1139,7 @@ class ExtDirectInventory extends Inventory
 		$inventoryLine = new InventoryLine($this->db);
 
 		$data->qty_expected = $object->qty_stock;
+		$data->warehouse = $object->warehouse;
 
 		foreach ($inventoryLine->fields as $field => $info) {
 			if ($field == 'rowid') {
@@ -1198,33 +1183,27 @@ class ExtDirectInventory extends Inventory
 	}
 
 	/**
-	 *    Load lines from object
+	 *    Count lines of an inventory
 	 *
-	 *    @param    int    $origin_id     Id of object to load lines from
-	 *    @return     array of line objects
+	 *    @param    int    $origin_id     Id of inventory to count lines of
+	 *    @return   int                   Number of lines
 	 */
-	private function fetchLines($origin_id)
+	private function countLines($origin_id)
 	{
-		$lines = array();
+		$count = 0;
 
 		if ($origin_id > 0) {
-			$sql = 'SELECT id.rowid as id, id.datec, id.tms as date_modification, id.fk_inventory, id.fk_warehouse,';
-			$sql .= ' id.fk_product, id.batch, id.qty_stock, id.qty_view, id.qty_regulated, id.pmp_real, id.pmp_expected';
-			$sql .= ' FROM '.MAIN_DB_PREFIX.'inventorydet as id';
-			$sql .= ' WHERE id.fk_inventory = '.((int) $origin_id);
-			$sql .= ' ORDER BY id.rowid';
+			$sql = 'SELECT COUNT(*) as total FROM '.MAIN_DB_PREFIX.'inventorydet';
+			$sql .= ' WHERE fk_inventory = '.((int) $origin_id);
 
 			$resql = $this->db->query($sql);
 			if ($resql) {
-				$num = $this->db->num_rows($resql);
-				for ($i = 0; $i < $num; $i++) {
-					$line = $this->db->fetch_object($resql);
-					$lines[] = $line;
-				}
+				$obj = $this->db->fetch_object($resql);
+				$count = (int) $obj->total;
 				$this->db->free($resql);
 			}
 		}
-		return $lines;
+		return $count;
 	}
 
 }

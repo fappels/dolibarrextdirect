@@ -474,6 +474,7 @@ class ExtDirectReception extends Reception
 		$origin_id = null;
 		$limit = null;
 		$start = null;
+		$activity_name = null;
 
 		$includeTotal = true;
 
@@ -494,10 +495,11 @@ class ExtDirectReception extends Reception
 				elseif ($filter->property == 'origin_id') $origin_id = $filter->value;
 				elseif ($filter->property == 'barcode') $barcode = $filter->value;
 				elseif ($filter->property == 'content') $contentFilter = $filter->value;
+				elseif ($filter->property == 'activity_name') $activity_name = $filter->value;
 			}
 		}
 
-		$sqlFields = "SELECT r.rowid, r.ref, r.ref_supplier, r.fk_soc, s.nom as company_name, r.fk_statut as status_id, r.date_creation, r.date_reception, r.date_delivery, r.tracking_number, ea.activity_status";
+		$sqlFields = "SELECT r.rowid, r.ref, r.ref_supplier, r.fk_soc, s.nom as company_name, r.fk_statut as status_id, r.date_creation, r.date_reception, r.date_delivery, r.tracking_number, ea.status as activity_status";
 		$reshook = $hookmanager->executeHooks('printFieldListSelect', $parameters, $this, $action); // Note that $action and $object may have been modified by hook
 		if ($reshook < 0) {
 			return ExtDirect::getDolError($reshook, $hookmanager->errors, $hookmanager->error);
@@ -506,15 +508,7 @@ class ExtDirectReception extends Reception
 		}
 		$sqlFrom = " FROM " . MAIN_DB_PREFIX . "reception as r";
 		$sqlFrom .= " LEFT JOIN " . MAIN_DB_PREFIX . "societe as s ON r.fk_soc = s.rowid";
-		$sqlFrom .= " LEFT JOIN ("; // get latest extdirect activity status to check if locked
-		$sqlFrom .= "   SELECT ma.activity_id, ma.maxrow AS rowid, ea.status as activity_status";
-		$sqlFrom .= "   FROM (";
-		$sqlFrom .= "    SELECT MAX( rowid ) AS maxrow, activity_id";
-		$sqlFrom .= "    FROM " . MAIN_DB_PREFIX . "extdirect_activity";
-		$sqlFrom .= "    GROUP BY activity_id";
-		$sqlFrom .= "   ) AS ma, " . MAIN_DB_PREFIX . "extdirect_activity AS ea";
-		$sqlFrom .= "   WHERE ma.maxrow = ea.rowid";
-		$sqlFrom .= " ) AS ea ON r.rowid = ea.activity_id";
+		$sqlFrom .= ExtDirect::getActivityStatusJoin($this->db, 'r', $activity_name); // latest extdirect activity status to check if locked
 		if ($origin_id) {
 			$sqlFrom .= " INNER JOIN " . MAIN_DB_PREFIX . "element_element as el ON el.fk_target = r.rowid AND el.fk_source = " . ((int) $origin_id);
 			$sqlFrom .= " AND el.sourcetype = 'order_supplier' AND el.targettype = '" . $this->db->escape($this->element) . "'";

@@ -1019,24 +1019,30 @@ class ExtDirectCommandeFournisseur extends CommandeFournisseur
 					// use reception mode and find a draft reception for adding lines
 					require_once DOL_DOCUMENT_ROOT.'/reception/class/reception.class.php';
 					if (ExtDirect::checkDolVersion(0, '', '19.0')) {
+						// V18 and lower: table was not yet renamed, keep the old code
 						dol_include_once('/fourn/class/fournisseur.commande.dispatch.class.php');
 						$dispatch = new CommandeFournisseurDispatch($this->db);
-					} else {
-						dol_include_once('/reception/class/receptionlinebatch.class.php');
-						$dispatch = new ReceptionLineBatch($this->db);
-					}
-					$dispatchedLines = $this->getDispachedLines();
-					foreach ($dispatchedLines as $dispatchedLine) {
-						$dispatch->fetch($dispatchedLine['id']);
-						if ($dispatch->fk_reception) {
-							$reception = new Reception($this->db);
-							$reception->fetch($dispatch->fk_reception);
-							if ($reception->status == Reception::STATUS_DRAFT) {
-								$receptionLines[$dispatchedLine['orderlineid']] = $dispatchedLine['id'];
-								break;
+						$dispatchedLines = $this->getDispachedLines();
+						foreach ($dispatchedLines as $dispatchedLine) {
+							$dispatch->fetch($dispatchedLine['id']);
+							if ($dispatch->fk_reception) {
+								$reception = new Reception($this->db);
+								$reception->fetch($dispatch->fk_reception);
+								if ($reception->status == Reception::STATUS_DRAFT) {
+									$receptionLines[$dispatchedLine['orderlineid']] = $dispatchedLine['id'];
+									break;
+								}
 							}
-						}
 
+						}
+					} else {
+						$dispatchedLines = $this->getDraftDispatchedLines();
+						foreach ($dispatchedLines as $dispatchedLine) {
+							$reception = new Reception($this->db);
+							$reception->fetch($dispatchedLine['receptionid']);
+							$receptionLines[$dispatchedLine['orderlineid']] = $dispatchedLine['id'];
+							break;
+						}
 					}
 				}
 				$warehouseObject = new Entrepot($this->db);
@@ -1964,6 +1970,42 @@ class ExtDirectCommandeFournisseur extends CommandeFournisseur
 		}
 
 		return $result;
+	}
+
+	/**
+	 * private method to get the dispatched lines of draft receptions only (single query, like getDispachedLines)
+	 *
+	 * @return array<int,array{id:int,productid:int,warehouseid:int,qty:float,orderlineid:int,receptionid:int}> dispatched lines
+	 */
+	private function getDraftDispatchedLines()
+	{
+		$ret = array();
+
+		$sql = "SELECT cfd.rowid as dispatchedlineid, cfd.fk_product, cfd.fk_entrepot, cfd.qty, cfd.fk_elementdet, cfd.fk_reception";
+		$sql .= " FROM ".$this->db->prefix()."receptiondet_batch as cfd";
+		$sql .= " INNER JOIN ".$this->db->prefix()."reception as r ON cfd.fk_reception = r.rowid";
+		$sql .= " WHERE cfd.fk_element = ".((int) $this->id);
+		$sql .= " AND r.fk_statut = ".((int) Reception::STATUS_DRAFT);
+		$sql .= " ORDER BY cfd.rowid ASC";
+
+		$resql = $this->db->query($sql);
+		if ($resql) {
+			while ($objp = $this->db->fetch_object($resql)) {
+				$ret[] = array(
+					'id' => $objp->dispatchedlineid,
+					'productid' => $objp->fk_product,
+					'warehouseid' => $objp->fk_entrepot,
+					'qty' => $objp->qty,
+					'orderlineid' => $objp->fk_elementdet,
+					'receptionid' => $objp->fk_reception
+				);
+			}
+			$this->db->free($resql);
+		} else {
+			dol_syslog(__METHOD__.' Failed to get draft dispatched lines: '.$this->db->lasterror(), LOG_ERR);
+		}
+
+		return $ret;
 	}
 
 	/**

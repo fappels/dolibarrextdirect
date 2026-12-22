@@ -2401,10 +2401,10 @@ class ExtDirectProduct extends ProductFournisseur
 		}
 
 		if (!empty($object->supplier_barcode)) {
-			$barcode = $object->supplier_barcode;
+			$barcode = $object->supplier_barcode?$object->supplier_barcode:'';
 			$barcodeType = (!empty($barcodeTypes[$object->supplier_fk_barcode_type]) ? $barcodeTypes[$object->supplier_fk_barcode_type] : '');
 		} else {
-			$barcode = $object->barcode;
+			$barcode = $object->barcode?$object->barcode:'';
 			$barcodeType = (!empty($barcodeTypes[$object->barcode_type]) ? $barcodeTypes[$object->barcode_type] : '');
 		}
 

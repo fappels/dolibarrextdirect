@@ -763,7 +763,8 @@ class ExtDirect
 			$paramSet = isset($paramValue);
 		} else {
 			$equal = ($paramValue == $propertyValue);
-			$paramSet = !empty($paramValue);
+			// an explicitly empty param must also clear a property that is set
+			$paramSet = !empty($paramValue) || ($propertySet && isset($paramValue));
 		}
 		if (!$paramSet && !$propertySet && isset($default)) {
 			$propertyIndex ? $object->{$propertyName}[$propertyIndex] = $default : $object->$propertyName = $default;
@@ -772,6 +773,27 @@ class ExtDirect
 			return true;
 		}
 		return $diff;
+	}
+
+	/**
+	 *	Get SQL left join to retrieve the latest activity status of an object from the extdirect_activity table
+	 *	The joined table alias is 'ea', the status is available as ea.status
+	 *
+	 *	@param	DoliDb			$db				Database handle
+	 *	@param	string			$objectAlias	Alias (or table name) of the object table, the join is made on its rowid
+	 *	@param	string|null		$activityName	Only consider activities with this name, to avoid matching an id of another object type. Null=any activity name
+	 *	@return	string							SQL join clause to add to the FROM part
+	 */
+	public static function getActivityStatusJoin(DoliDb $db, $objectAlias, $activityName = null)
+	{
+		$sql = " LEFT JOIN " . MAIN_DB_PREFIX . "extdirect_activity AS ea ON ea.rowid = (";
+		$sql .= "SELECT MAX(ea2.rowid) FROM " . MAIN_DB_PREFIX . "extdirect_activity AS ea2";
+		$sql .= " WHERE ea2.activity_id = " . $db->sanitize($objectAlias) . ".rowid";
+		if (isset($activityName)) {
+			$sql .= " AND ea2.activity_name = '" . $db->escape($activityName) . "'";
+		}
+		$sql .= ")";
+		return $sql;
 	}
 
 	/**
